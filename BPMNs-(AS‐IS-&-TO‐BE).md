@@ -1,5 +1,5 @@
-### NOVO TO-BE (20/12/26), baseado na ERS v3.1:
-<img width="6941" height="1810" alt="novo-to-be" src="https://github.com/user-attachments/assets/c69ffd5c-aa30-407f-bd06-1fe13982a2a8" />
+### NOVO TO-BE (20/12/26), baseado na ERS v3.1
+Gambiarra: Pra conseguir ler, abre a imagem em uma nova guia:
 <img width="13882" height="3620" alt="novo-to-be" src="https://github.com/user-attachments/assets/fd28555b-44e3-4f3f-ba2b-8f6324a35586" />
 
 ***
