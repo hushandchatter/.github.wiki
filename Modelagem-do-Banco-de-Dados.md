@@ -1,5 +1,16 @@
 ```mermaid
+%% =====================================================================
+%% DER — INCUBATEP (ITEP) — v4.0
+%% Alinhado à ERS v3.1 + Diagrama TO-BE (BPMN) pós-3ª reunião
+%% Stacks: PostgreSQL + pgvector (chatbot FAQ) + Google Drive (arquivos)
+%% Sem pipeline de IA na avaliação/formalização | Sem agendamento de pitch
+%% Inscrição unificada (Submissão + Pitch) | Banca de 3 avaliadores
+%% =====================================================================
 erDiagram
+
+    %% ---------------------------------------------------------------
+    %% A. USUÁRIOS, PERFIS E AVALIADORES
+    %% ---------------------------------------------------------------
     USUARIO {
         bigint id PK
         varchar nome
@@ -48,6 +59,7 @@ erDiagram
         varchar email
         varchar especialidade
         boolean ativo
+        timestamp termo_sigilo_aceito_em "aceite de conta (RF015)"
     }
 
     AVALIADOR_AREA {
@@ -55,16 +67,9 @@ erDiagram
         bigint area_atuacao_id FK
     }
 
-    DISPONIBILIDADE_AVALIADOR {
-        bigint id PK
-        bigint avaliador_id FK
-        date data_disponivel
-        time hora_inicio
-        time hora_fim
-        varchar modalidade "ONLINE|PRESENCIAL"
-        boolean reservado
-    }
-
+    %% ---------------------------------------------------------------
+    %% B. EDITAIS, CRITÉRIOS CONFIGURÁVEIS E BASE VETORIAL (RAG do FAQ)
+    %% ---------------------------------------------------------------
     EDITAL {
         bigint id PK
         varchar titulo
@@ -72,11 +77,10 @@ erDiagram
         varchar modalidade "FLUXO_CONTINUO|PRAZO_DETERMINADO"
         date data_inicio
         date data_fim
-        numeric nota_corte
-        int prazo_recurso_dias
+        numeric nota_corte_aprovacao "media minima configuravel"
         varchar status "RASCUNHO|ABERTO|ENCERRADO"
-        varchar arquivo_edital_s3_key
-        varchar modelo_projeto_s3_key
+        varchar arquivo_edital_drive_id
+        varchar modelo_projeto_drive_id "template p/ download"
     }
 
     EDITAL_DOCUMENTO_EXIGIDO {
@@ -88,6 +92,17 @@ erDiagram
         varchar tipo_etapa "SUBMISSAO|FORMALIZACAO"
     }
 
+    EDITAL_CRITERIO_AVALIACAO {
+        bigint id PK
+        bigint edital_id FK
+        varchar nome
+        text descricao
+        numeric peso
+        numeric nota_minima
+        numeric nota_maxima
+        boolean ativo
+    }
+
     EDITAL_CONHECIMENTO_CHUNK {
         bigint id PK
         bigint edital_id FK
@@ -96,6 +111,9 @@ erDiagram
         vector embedding "pgvector VECTOR(1024) - qwen3-embedding:0.6b"
     }
 
+    %% ---------------------------------------------------------------
+    %% C. EMPREENDIMENTO, INTEGRANTES E INSCRIÇÃO UNIFICADA
+    %% ---------------------------------------------------------------
     EMPREENDIMENTO {
         bigint id PK
         bigint proponente_id FK
@@ -104,15 +122,13 @@ erDiagram
         varchar nome_projeto
         varchar segmento
         varchar enquadramento "PESSOA_FISICA|MEI|PESSOA_JURIDICA"
-        varchar razao_social "preenchido na formalizacao"
-        varchar cnpj "preenchido na formalizacao"
+        varchar razao_social "confirmado na formalizacao"
+        varchar cnpj "confirmado na formalizacao"
         varchar nome_fantasia
         date data_abertura
         varchar inscricao_estadual
         varchar inscricao_municipal
         varchar endereco_empresa
-        smallint trl_autodeclarado "1..9"
-        smallint trl_validado "1..9"
     }
 
     INTEGRANTE_EMPREENDIMENTO {
@@ -133,9 +149,14 @@ erDiagram
         bigint id PK
         bigint empreendimento_id FK
         bigint edital_id FK
-        varchar status "RASCUNHO|INSCRITA|EM_TRIAGEM_IA|AGUARDANDO_REVISAO_HUMANA|CORRECAO_SOLICITADA|INAPTA_ETAPA_1|EM_RECURSO|APTA_PITCH|PITCH_AGENDADO|APROVADA|REPROVADA|FORMALIZADA"
+        varchar status "RECEBIDA|EM_AVALIACAO|APROVADA|REPROVADA|FORMALIZACAO_LIBERADA|EM_CORRECAO_FORMALIZACAO|AGUARDANDO_JURIDICO|AGUARDANDO_ASSINATURA|FORMALIZADA"
+        timestamp termo_sigilo_aceite_em "aceite obrigatorio do proponente"
         timestamp data_submissao
-        boolean pesquisa_satisfacao_enviada
+        numeric media_final "calculada (3 avaliadores)"
+        varchar resultado_calculado "APROVADA|REPROVADA"
+        text justificativa_reprovacao
+        timestamp decisao_confirmada_em
+        bigint decisao_confirmada_por FK "-> USUARIO"
     }
 
     SUBMISSAO_QUESTIONARIO {
@@ -158,107 +179,93 @@ erDiagram
         text q15_estrategia_captacao_clientes
     }
 
-    SUBMISSAO_ARQUIVO {
+    %% Metadados unificados de TODO arquivo do processo salvo no Drive:
+    %% anexos da inscrição, vídeo de pitch, anexos da formalização,
+    %% PDF de confirmação e Termo de Adesão (elaborado/assinado).
+    DOCUMENTO_DRIVE {
         bigint id PK
         bigint submissao_id FK
-        bigint documento_exigido_id FK
+        bigint documento_exigido_id FK "nullable"
+        varchar tipo "ANEXO_SUBMISSAO|VIDEO_PITCH|ANEXO_FORMALIZACAO|PDF_CONFIRMACAO|TERMO_ADESAO_ELABORADO|TERMO_ADESAO_ASSINADO"
         varchar nome_original
-        varchar chave_s3
+        varchar drive_file_id
+        varchar drive_link
         varchar tipo_mime
         varchar hash_sha256
+        bigint tamanho_bytes
+        int duracao_segundos "somente VIDEO_PITCH"
         int versao
         varchar status_documento "PENDENTE|VALIDO|CORRECAO_SOLICITADA"
         timestamp enviado_em
     }
 
-    TRIAGEM_IA {
+    %% ---------------------------------------------------------------
+    %% D. AVALIAÇÃO POR BANCA (3 AVALIADORES) E FÓRUM
+    %% ---------------------------------------------------------------
+    AVALIACAO_SUBMISSAO {
         bigint id PK
         bigint submissao_id FK
-        numeric nota_inovacao
-        numeric nota_interacao_itep
-        numeric nota_viabilidade_tecnica
-        numeric nota_viabilidade_economica
-        numeric nota_capacidade_gerencial
-        numeric score_geral
-        smallint trl_sugerido
-        jsonb diagnostico_por_documento
-        text pendencias_identificadas
-        text parecer_preliminar
-        timestamp processado_em
-    }
-
-    PARECER_ETAPA1 {
-        bigint id PK
-        bigint submissao_id FK
-        bigint gestor_id FK "-> USUARIO"
-        varchar resultado "APTA|CORRECAO_SOLICITADA|INAPTA"
-        text motivo_justificativa
-        text texto_ressalva
-        timestamp data_manifestacao
-    }
-
-    RECURSO_ETAPA1 {
-        bigint id PK
-        bigint submissao_id FK
-        text argumentos_proponente
-        timestamp data_interposicao
-        varchar deliberacao "PENDENTE|RECURSO_FAVORAVEL|RECURSO_NAO_FAVORAVEL"
-        text justificativa_banca
-        text avaliadores_banca
-        bigint gestor_responsavel_id FK "-> USUARIO"
-        timestamp data_deliberacao
-    }
-
-    AGENDAMENTO_PITCH {
-        bigint id PK
-        bigint submissao_id FK
-        bigint disponibilidade_id FK "-> DISPONIBILIDADE_AVALIADOR"
         bigint avaliador_id FK
-        timestamp data_hora_inicio
-        timestamp data_hora_fim
-        varchar modalidade "ONLINE|PRESENCIAL"
-        varchar link_reuniao_ou_sala
-        uuid token_avaliacao UK
-        timestamp token_expira_em
-        timestamp link_enviado_em
-        varchar status "AGENDADO|CONCLUIDO|CANCELADO"
-    }
-
-    AVALIACAO_PITCH {
-        bigint id PK
-        bigint agendamento_pitch_id FK
-        bigint avaliador_id FK
-        numeric nota_perfil_empreendedor "0..10"
-        numeric nota_carater_inovador "0..10"
-        numeric nota_disponibilidade_financeira "0..10"
-        numeric nota_conhecimento_mercado "0..10"
-        numeric nota_exequibilidade_gestao "0..10"
-        numeric pontuacao_media "calculada"
         text parecer_tecnico
-        boolean assinatura_confirmada
+        timestamp assinatura_confirmada_em "assinatura digital do parecer"
         timestamp data_avaliacao
     }
 
-    TERMO_ADESAO_FORMALIZACAO {
+    AVALIACAO_SUBMISSAO_NOTA {
+        bigint id PK
+        bigint avaliacao_submissao_id FK
+        bigint criterio_id FK "-> EDITAL_CRITERIO_AVALIACAO"
+        numeric nota
+    }
+
+    FORUM_MENSAGEM {
         bigint id PK
         bigint submissao_id FK
+        bigint avaliador_id FK
+        text mensagem
+        timestamp criado_em
+    }
+
+    %% ---------------------------------------------------------------
+    %% E. FORMALIZAÇÃO, JURÍDICO E TERMO DE ADESÃO
+    %% ---------------------------------------------------------------
+    FORMALIZACAO {
+        bigint id PK
+        bigint submissao_id FK "UK 1:1"
         boolean usa_espaco_fisico
         varchar tipo_espaco "SALA|LABORATORIO|AREA_COMPARTILHADA|OUTRO"
         varchar identificacao_espaco
         numeric metragem_m2
         boolean possui_cessao_equipamentos
-        varchar status "PENDENTE|FORMALIZADA"
-        timestamp data_formalizacao
+        varchar status "PENDENTE|EM_CORRECAO|CONFORME|CONCLUIDA"
+        text observacoes_correcao
+        bigint revisado_por FK "-> USUARIO (Gestor)"
+        timestamp revisado_em
     }
 
     EQUIPAMENTO_CEDIDO {
         bigint id PK
-        bigint termo_adesao_id FK
+        bigint formalizacao_id FK
         varchar nome_bem
         varchar modelo
         varchar numero_tombamento
     }
 
+    TERMO_ADESAO {
+        bigint id PK
+        bigint submissao_id FK "UK 1:1"
+        uuid link_token UK "uso unico, nao sequencial"
+        timestamp link_expira_em
+        timestamp link_usado_em
+        timestamp enviado_juridico_em
+        timestamp assinado_proponente_em
+        timestamp assinado_gestor_em
+        varchar status "AGUARDANDO_JURIDICO|AGUARDANDO_ASSINATURA|ASSINADO"
+    }
+
+    %% ---------------------------------------------------------------
+    %% F. AUDITORIA E NOTIFICAÇÕES
+    %% ---------------------------------------------------------------
     HISTORICO_SUBMISSAO {
         bigint id PK
         bigint submissao_id FK
@@ -269,40 +276,55 @@ erDiagram
         timestamp registrado_em
     }
 
-    USUARIO ||--o| PROPONENTE : "e um"
-    USUARIO |o--o| AVALIADOR : "e um (opcional)"
-    USUARIO ||--o{ PARECER_ETAPA1 : "emite (gestor)"
-    USUARIO ||--o{ RECURSO_ETAPA1 : "delibera (gestor)"
-    USUARIO ||--o{ HISTORICO_SUBMISSAO : "registra"
+    NOTIFICACAO_EMAIL {
+        bigint id PK
+        bigint submissao_id FK "nullable"
+        varchar destinatario_email
+        varchar tipo "STATUS_INSCRICAO|NOVA_AVALIACAO|MENSAGEM_FORUM|HANDOFF_JURIDICO|ASSINATURA_PENDENTE"
+        varchar status "PENDENTE|ENVIADA|FALHA"
+        int tentativas
+        timestamp criado_em
+        timestamp enviado_em
+    }
 
-    PROPONENTE ||--o{ EMPREENDIMENTO : "possui"
+    %% =====================================================================
+    %% RELACIONAMENTOS
+    %% =====================================================================
 
-    AREA_ATUACAO ||--o{ EMPREENDIMENTO : "classifica"
-    AREA_ATUACAO ||--o{ AVALIADOR_AREA : "associa"
-    AVALIADOR ||--o{ AVALIADOR_AREA : "atua em"
-    AVALIADOR ||--o{ DISPONIBILIDADE_AVALIADOR : "possui"
-    AVALIADOR ||--o{ AGENDAMENTO_PITCH : "e escalado para"
-    AVALIADOR ||--o{ AVALIACAO_PITCH : "registra"
+    USUARIO       ||--o| PROPONENTE               : "e um"
+    USUARIO       |o--o| AVALIADOR                 : "e um (opcional)"
+    USUARIO       ||--o{ SUBMISSAO                 : "confirma decisao"
+    USUARIO       ||--o{ FORMALIZACAO              : "revisa (Gestor)"
+    USUARIO       ||--o{ HISTORICO_SUBMISSAO       : "registra"
 
-    EDITAL ||--o{ EDITAL_DOCUMENTO_EXIGIDO : "exige"
-    EDITAL ||--o{ EDITAL_CONHECIMENTO_CHUNK : "indexa (RAG)"
-    EDITAL ||--o{ SUBMISSAO : "recebe"
+    PROPONENTE    ||--o{ EMPREENDIMENTO            : "possui"
+
+    AREA_ATUACAO  ||--o{ EMPREENDIMENTO            : "classifica"
+    AREA_ATUACAO  ||--o{ AVALIADOR_AREA            : "associa"
+    AVALIADOR     ||--o{ AVALIADOR_AREA            : "atua em"
+    AVALIADOR     ||--o{ AVALIACAO_SUBMISSAO       : "emite parecer"
+    AVALIADOR     ||--o{ FORUM_MENSAGEM            : "participa"
+
+    EDITAL        ||--o{ EDITAL_DOCUMENTO_EXIGIDO  : "exige"
+    EDITAL        ||--o{ EDITAL_CRITERIO_AVALIACAO : "configura"
+    EDITAL        ||--o{ EDITAL_CONHECIMENTO_CHUNK : "indexa (RAG do FAQ)"
+    EDITAL        ||--o{ SUBMISSAO                 : "recebe"
 
     EMPREENDIMENTO ||--o{ INTEGRANTE_EMPREENDIMENTO : "possui"
-    EMPREENDIMENTO ||--o{ SUBMISSAO : "gera"
+    EMPREENDIMENTO ||--o{ SUBMISSAO                 : "gera"
 
-    SUBMISSAO ||--|| SUBMISSAO_QUESTIONARIO : "possui"
-    SUBMISSAO ||--o{ SUBMISSAO_ARQUIVO : "anexa"
-    EDITAL_DOCUMENTO_EXIGIDO ||--o{ SUBMISSAO_ARQUIVO : "e atendido por"
-    SUBMISSAO ||--o| TRIAGEM_IA : "e triada por"
-    SUBMISSAO ||--o{ PARECER_ETAPA1 : "recebe"
-    SUBMISSAO ||--o{ RECURSO_ETAPA1 : "pode gerar"
-    SUBMISSAO ||--o{ AGENDAMENTO_PITCH : "agenda"
-    SUBMISSAO ||--o| TERMO_ADESAO_FORMALIZACAO : "formaliza"
-    SUBMISSAO ||--o{ HISTORICO_SUBMISSAO : "audita"
+    SUBMISSAO     ||--|| SUBMISSAO_QUESTIONARIO     : "possui"
+    SUBMISSAO     ||--o{ DOCUMENTO_DRIVE            : "armazena no Drive"
+    EDITAL_DOCUMENTO_EXIGIDO ||--o{ DOCUMENTO_DRIVE  : "e atendido por"
+    SUBMISSAO     ||--o{ AVALIACAO_SUBMISSAO        : "e avaliada por (3x)"
+    SUBMISSAO     ||--o{ FORUM_MENSAGEM             : "possui fórum"
+    SUBMISSAO     ||--o| FORMALIZACAO               : "formaliza"
+    SUBMISSAO     ||--o| TERMO_ADESAO               : "gera"
+    SUBMISSAO     ||--o{ HISTORICO_SUBMISSAO        : "audita"
+    SUBMISSAO     ||--o{ NOTIFICACAO_EMAIL          : "dispara"
 
-    DISPONIBILIDADE_AVALIADOR ||--o| AGENDAMENTO_PITCH : "e reservada em"
-    AGENDAMENTO_PITCH ||--o{ AVALIACAO_PITCH : "recebe notas da banca (1+ avaliadores)"
+    AVALIACAO_SUBMISSAO ||--o{ AVALIACAO_SUBMISSAO_NOTA : "lanca notas por criterio"
+    EDITAL_CRITERIO_AVALIACAO ||--o{ AVALIACAO_SUBMISSAO_NOTA : "e referenciado por"
 
-    TERMO_ADESAO_FORMALIZACAO ||--o{ EQUIPAMENTO_CEDIDO : "lista"
+    FORMALIZACAO  ||--o{ EQUIPAMENTO_CEDIDO         : "lista"
 ```
